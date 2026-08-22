@@ -19,9 +19,41 @@ const registerUser = asyncHandler(async (req, res) => {
     throw new ApiError(400, "All primary fields are required");
   }
 
-  const existedUser = await User.findOne({ email });
-  if (existedUser) {
-    throw new ApiError(409, "User with this email already exists");
+  const phones = [phone];
+  const aadhaars = aadhaar ? [aadhaar] : [];
+  if (members && members.length > 0) {
+    for (const m of members) {
+      if (m.phone) phones.push(m.phone);
+      if (m.aadhaar) aadhaars.push(m.aadhaar);
+    }
+  }
+
+  const activeUserConflict = await User.findOne({
+    active: true,
+    $or: [
+      { email },
+      { phone: { $in: phones } },
+      ...(aadhaars.length > 0 ? [{ aadhaar: { $in: aadhaars } }] : [])
+    ]
+  });
+
+  if (activeUserConflict) {
+    if (activeUserConflict.email === email) throw new ApiError(409, "Email is already in use by an active account");
+    if (phones.includes(activeUserConflict.phone)) throw new ApiError(409, `Phone number ${activeUserConflict.phone} is already in use by an active resident`);
+    if (aadhaars.includes(activeUserConflict.aadhaar)) throw new ApiError(409, `Aadhaar number ${activeUserConflict.aadhaar} is already in use by an active resident`);
+  }
+
+  const activeMemberConflict = await Member.findOne({
+    status: "Active",
+    $or: [
+      { phone: { $in: phones } },
+      ...(aadhaars.length > 0 ? [{ aadhaar: { $in: aadhaars } }] : [])
+    ]
+  });
+
+  if (activeMemberConflict) {
+    if (phones.includes(activeMemberConflict.phone)) throw new ApiError(409, `Phone number ${activeMemberConflict.phone} is already in use by an active family member`);
+    if (aadhaars.includes(activeMemberConflict.aadhaar)) throw new ApiError(409, `Aadhaar number ${activeMemberConflict.aadhaar} is already in use by an active family member`);
   }
 
   // Use Mongoose Session for Transaction
@@ -110,7 +142,7 @@ const loginUser = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Email and password are required");
   }
 
-  const user = await User.findOne({ email });
+  const user = await User.findOne({ email }).sort({ active: -1 });
   if (!user) {
     throw new ApiError(404, "User does not exist");
   }
@@ -121,7 +153,7 @@ const loginUser = asyncHandler(async (req, res) => {
   }
 
   if (!user.active) {
-    throw new ApiError(403, "Your account is pending admin approval or deactivated.");
+    throw new ApiError(403, "Profile is under verification. Please wait for admin approval.");
   }
 
   const accessToken = user.generateAccessToken();
@@ -150,4 +182,49 @@ const getCurrentUser = asyncHandler(async (req, res) => {
   return res.status(200).json(new ApiResponse(200, req.user, "Current user fetched successfully"));
 });
 
-module.exports = { registerUser, loginUser, logoutUser, getCurrentUser };
+const updateProfile = asyncHandler(async (req, res) => {
+  const { name, phone } = req.body;
+
+  if (!name && !phone) {
+    throw new ApiError(400, "Nothing to update");
+  }
+
+  const updatedUser = await User.findByIdAndUpdate(
+    req.user._id,
+    {
+      $set: {
+        ...(name && { name }),
+        ...(phone && { phone }),
+      },
+    },
+    { new: true }
+  ).select("-password");
+
+  if (!updatedUser) {
+    throw new ApiError(404, "User not found");
+  }
+
+  return res.status(200).json(new ApiResponse(200, updatedUser, "Profile updated successfully"));
+});
+
+const updatePassword = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+
+  if (!currentPassword || !newPassword) {
+    throw new ApiError(400, "Both current and new passwords are required");
+  }
+
+  const user = await User.findById(req.user._id);
+
+  const isPasswordValid = await user.isPasswordCorrect(currentPassword);
+  if (!isPasswordValid) {
+    throw new ApiError(401, "Invalid current password");
+  }
+
+  user.password = newPassword;
+  await user.save({ validateBeforeSave: false });
+
+  return res.status(200).json(new ApiResponse(200, {}, "Password updated successfully"));
+});
+
+module.exports = { registerUser, loginUser, logoutUser, getCurrentUser, updateProfile, updatePassword };
