@@ -29,6 +29,7 @@ const residentRouter = require("../src/routes/resident.routes");
 const vehicleRouter = require("../src/routes/vehicle.routes");
 const ticketRouter = require("../src/routes/ticket.routes");
 const staffRouter = require("../src/routes/staff.routes");
+const uploadRouter = require("../src/routes/upload.routes");
 
 // Routes Declaration
 app.use("/api/auth", authRouter);
@@ -38,6 +39,7 @@ app.use("/api/residents", residentRouter);
 app.use("/api/vehicles", vehicleRouter);
 app.use("/api/tickets", ticketRouter);
 app.use("/api/staff", staffRouter);
+app.use("/api/upload", uploadRouter);
 
 // Global Error Handler
 app.use(errorHandler);
@@ -51,7 +53,7 @@ module.exports = app;
 
 // For local development
 if (require.main === module) {
-  const PORT = process.env.PORT || 5000;
+  const PORT = process.env.PORT || 5001;
   app.listen(PORT, () => {
     console.log(`Server is running at port : ${PORT}`);
   });

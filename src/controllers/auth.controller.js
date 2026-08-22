@@ -1,13 +1,22 @@
+const mongoose = require("mongoose");
 const { User } = require("../models/User");
+const { Tenant } = require("../models/Tenant");
+const { Owner } = require("../models/Owner");
+const { Member } = require("../models/Member");
+const { Vehicle } = require("../models/Vehicle");
 const { ApiError } = require("../utils/ApiError");
 const { ApiResponse } = require("../utils/ApiResponse");
 const { asyncHandler } = require("../utils/asyncHandler");
 
 const registerUser = asyncHandler(async (req, res) => {
-  const { name, email, password, phone, role } = req.body;
+  const { 
+    name, email, password, phone, role, photo, 
+    aadhaar, aadhaarImage, flatNumber, rentAmount, moveInDate, rentAgreement,
+    members = [], vehicles = [] 
+  } = req.body;
 
   if ([name, email, password, phone].some((field) => field?.trim() === "")) {
-    throw new ApiError(400, "All fields are required");
+    throw new ApiError(400, "All primary fields are required");
   }
 
   const existedUser = await User.findOne({ email });
@@ -15,23 +24,83 @@ const registerUser = asyncHandler(async (req, res) => {
     throw new ApiError(409, "User with this email already exists");
   }
 
-  const user = await User.create({
-    name,
-    email,
-    password,
-    phone,
-    role: role || "tenant",
-    active: false, // Default to pending approval
-  });
+  // Use Mongoose Session for Transaction
+  const session = await mongoose.startSession();
+  session.startTransaction();
 
-  const createdUser = await User.findById(user._id).select("-password");
-  if (!createdUser) {
-    throw new ApiError(500, "Something went wrong while registering the user");
+  try {
+    const user = new User({
+      name, email, password, phone,
+      role: role || "tenant",
+      active: false,
+      photo,
+      aadhaar,
+      flatNumber
+    });
+    await user.save({ session });
+
+    let residentId = null;
+    let residentType = role === "owner" ? "Owner" : "Tenant";
+
+    if (role === "owner") {
+      const owner = new Owner({
+        userId: user._id,
+        name, phone, email, flatNumber,
+        address: `Flat ${flatNumber}, Anupam Apartment`,
+        aadhaar, photo,
+        ownershipProof: aadhaarImage, // Defaulting to aadhaarImage if ownership proof not explicitly uploaded
+        status: "Active",
+        verification: "Pending"
+      });
+      await owner.save({ session });
+      residentId = owner._id;
+    } else {
+      const tenant = new Tenant({
+        userId: user._id,
+        name, phone, email, flatNumber,
+        aadhaar, photo,
+        rentAmount: rentAmount || 0,
+        moveInDate: moveInDate || new Date(),
+        rentAgreement,
+        status: "Active"
+      });
+      await tenant.save({ session });
+      residentId = tenant._id;
+    }
+
+    if (members.length > 0) {
+      const memberDocs = members.map(m => ({
+        ...m,
+        flatNumber,
+        residentType,
+        parentId: residentId
+      }));
+      await Member.insertMany(memberDocs, { session });
+    }
+
+    if (vehicles.length > 0) {
+      const vehicleDocs = vehicles.map(v => ({
+        ...v,
+        flatNumber,
+        residentType,
+        parentId: residentId
+      }));
+      await Vehicle.insertMany(vehicleDocs, { session });
+    }
+
+    await session.commitTransaction();
+    session.endSession();
+
+    const createdUser = await User.findById(user._id).select("-password");
+    
+    return res.status(201).json(
+      new ApiResponse(201, createdUser, "Registration successful. Please wait for admin approval.")
+    );
+  } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
+    throw new ApiError(500, error.message || "Registration failed. Transaction rolled back.");
   }
-
-  return res.status(201).json(
-    new ApiResponse(201, createdUser, "Registration successful. Please wait for admin approval.")
-  );
 });
 
 const loginUser = asyncHandler(async (req, res) => {

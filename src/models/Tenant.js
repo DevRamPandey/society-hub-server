@@ -33,6 +33,7 @@ const tenantSchema = new mongoose.Schema(
       default: "Active",
     },
     photo: { type: String }, // Cloudinary URL
+    rentAgreement: { type: String }, // Cloudinary URL
     registeredBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true }
